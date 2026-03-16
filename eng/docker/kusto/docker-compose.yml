@@ -1,0 +1,7 @@
+services:
+  kusto-emulator:
+    image: mcr.microsoft.com/azuredataexplorer/kustainer-linux:latest
+    environment:
+      ACCEPT_EULA: "Y"
+    ports:
+      - "8080:8080"

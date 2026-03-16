@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Bootstrap.Functions/">
+    <Project Path="src/Bootstrap.Functions/Bootstrap.Functions/Bootstrap.Functions.csproj" />
+  </Folder>
+  <Folder Name="/src/Bootstrap.Testing/">
+    <Project Path="src/Bootstrap.Testing/Bootstrap.Testing/Bootstrap.Testing.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/Bootstrap.Testing.Tests/">
+    <Project Path="tests/Bootstrap.Testing.Tests/Bootstrap.Testing.Tests/Bootstrap.Testing.Tests.csproj" />
+  </Folder>
+</Solution>

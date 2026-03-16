@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+.idea/
+TestResults/
+artifacts/
+*.user
+*.suo
+*.ncrunch*
+*.out.txt
+*.err.txt
+local.settings.json
+*.local.json
