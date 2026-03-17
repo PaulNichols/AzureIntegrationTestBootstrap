@@ -6,95 +6,60 @@ I’d seen it around for a while, but I hadn’t really leaned into it. Partly t
 
 That said, Testcontainers is one of the more practical uses of containers I’ve come across.
 
-In simple terms, Testcontainers lets you spin up real dependencies in Docker as part of your test run. Instead of mocking absolutely everything, you start an actual service, point your code at it, run the test, and tear it down again afterwards. You still get fast feedback, but the test is much closer to the real integration path.
+## Why It’s Worth Paying Attention
 
-For Azure development, that becomes useful quite quickly.
+In simple terms, Testcontainers lets you spin up real dependencies in Docker as part of a test run. Instead of mocking everything and hoping the gaps do not matter later, you start an actual service, point your code at it, run the test, and tear it down afterwards. That gives you feedback that is much closer to the real integration path.
 
-The pain points are familiar enough. Shared dev environments drift. Integration tests get flaky because someone else changed a queue, namespace, or storage account. Feedback loops get slower because every test run depends on cloud resources already being provisioned. Even when cost is not the biggest issue, depending on real Azure services for every integration test adds friction.
+For Azure integration work, that becomes useful quite quickly. Shared dev environments drift. Integration tests get flaky because someone else changed a queue, namespace, or storage account. Feedback loops get slower because every test run depends on cloud resources already being provisioned. Even when cost is not the biggest issue, depending on real Azure services for every integration test adds friction.
 
-That is where Testcontainers starts to look worthwhile.
+That is where Testcontainers starts to earn its keep.
 
-For the sort of work I tend to do, the most obvious examples are Azure Storage, Service Bus, and Event Hubs. If I can run those dependencies locally, in isolation, and in a repeatable way, I get far more confidence than I would from a pile of mocks and a vague promise that it “works in dev”.
+## Where It Helps In Real Azure Work
 
-A realistic scenario might be an Azure Function triggered by Service Bus. A message lands on a queue, the function processes it, writes an output document to Blob Storage, and maybe calls another API or publishes a follow-up event. In a lot of teams, that flow ends up being validated manually or with very thin mocked tests. Neither gives much confidence when something important changes.
+For the sort of systems I tend to work on, the obvious examples are Azure Storage, Service Bus, and Event Hubs. Azurite is usually the easy first win, but the same pattern gets more interesting once you start looking at the Service Bus emulator, the Event Hubs emulator, Cosmos DB emulator support, and even local Kusto options for telemetry-heavy solutions.
 
-With Testcontainers, you can move much closer to a proper end-to-end check. Start the dependencies you need, send a real message, let the function run, and inspect the output. That is a far more useful signal.
+- It gives each test run an isolated dependency set instead of relying on a shared dev namespace.
+- It makes CI integration tests much more realistic than a stack of mocks.
+- It reduces the amount of Azure plumbing you need just to validate everyday changes.
 
-For Azure Storage, Azurite is still the obvious first win. It is lightweight, easy to justify, and works well as the baseline local dependency.
+Even the first step is enough to show the idea:
 
 ```csharp
-var azurite = new ContainerBuilder("mcr.microsoft.com/azure-storage/azurite:latest")
-    .WithCommand("azurite", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--skipApiVersionCheck")
-    .WithPortBinding(10000, true)
-    .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(10000))
+var azurite = new ContainerBuilder()
+    .WithImage("mcr.microsoft.com/azure-storage/azurite:latest")
     .Build();
 
 await azurite.StartAsync();
-
-var connectionString = EmulatorConnectionStrings.CreateAzuriteBlobConnectionString(
-    azurite.GetMappedPublicPort(10000));
 ```
 
-And a simple integration-style test can then run a real processing path:
+## A More Realistic End-To-End Flow
+
+A scenario I find more interesting is an Azure Function triggered by Service Bus. A message lands on a queue, the function processes it, writes an output document to Blob Storage, and maybe calls another API or publishes a follow-up event. In a lot of teams, that flow ends up being validated manually or with very thin mocked tests. Neither gives much confidence when something important changes.
+
+With Testcontainers, you can move much closer to a proper end-to-end check. Start the dependencies you need, send a real message, let the function run, and inspect the output. That is a far more useful signal. It does not replace cloud-based testing, but it does give you a better local safety net and a stronger CI story.
 
 ```csharp
-var serviceClient = new BlobServiceClient(
-    connectionString,
-    new BlobClientOptions(BlobClientOptions.ServiceVersion.V2023_11_03));
-
-var container = serviceClient.GetBlobContainerClient("processed-orders");
-var processor = new OrderAcceptedProcessor(container);
-
-var order = new OrderAcceptedEvent("A12345", "C100", 42.75m, DateTimeOffset.UtcNow);
-await processor.ProcessAsync(order, CancellationToken.None);
-
-var blob = container.GetBlobClient($"{order.OrderId}.json");
-var download = await blob.DownloadContentAsync();
+await processor.ProcessAsync(orderAccepted, cancellationToken);
+var blob = container.GetBlobClient("A12345.json");
 ```
 
-That is not theory. It is a realistic pattern for validating integration behaviour without relying on a shared Azure environment for every change.
+## The Kind Of Starter Repo I Actually Want
 
-The other thing I think is worth doing is treating this as a reusable bootstrap, not a one-off sample. I have been putting together a starter repository in that shape.
+The other thing I think is worth doing is treating this as a reusable bootstrap rather than a one-off sample. I’ve been putting together a starter repository in that shape. The idea is not one giant demo that tries to prove everything at once. It is a small baseline you can pull into a new integration-test project and then extend only where needed.
 
-The idea is not one giant demo that tries to prove everything at once. It is a small baseline you can pull into a new integration project and then extend only where needed.
+I’ve put the current starter here as well if anyone wants to have a look: https://github.com/PaulNichols/AzureIntegrationTestBootstrap
 
-The repo structure looks roughly like this:
+The starter includes a minimal .NET 8 Azure Functions isolated worker sample, a reusable testing library, and opt-in emulator profiles for Azurite, the Azure Service Bus emulator, the Azure Event Hubs emulator, the Cosmos DB emulator, and the Kusto emulator. I’ve also kept an APIM self-hosted gateway smoke-test example in mind for the edge cases where gateway behaviour matters. The point is not to start every dependency for every solution. The point is to have a sensible integration-test foundation that you can reuse instead of rebuilding the same wiring every time.
 
-- a minimal .NET 8 Azure Functions isolated worker sample
-- a reusable `Bootstrap.Testing` library with connection-string helpers and shared sample types
-- a test project with opt-in Docker-backed smoke tests
-- compose examples for Service Bus emulator, Event Hubs emulator, and Kusto
-- optional examples for APIM self-hosted gateway smoke testing and Functions container hosting
-
-The included emulator profiles are:
-
-- Azurite
-- Azure Service Bus emulator
-- Azure Event Hubs emulator
-- Azure Cosmos DB emulator
-- Azure Data Explorer / Kusto emulator
-
-I have deliberately left out Durable Task Scheduler emulator because I wanted this to stay focused on the core Azure integration dependencies I would realistically pull into new projects.
-
-This is also where my view on Docker stays fairly balanced.
+## My View On Docker Hasn’t Changed
 
 Docker is powerful, but it is overused. A lot of solutions do not need to be fully containerised. Plenty of enterprise systems are perfectly well served by Azure Functions and App Services. In those cases, forcing everything through containers can add complexity without much payoff.
 
-Where Testcontainers is different is that it gives you a targeted use of containers with a clear return. It improves local integration testing and CI confidence without forcing you to redesign the whole solution around Kubernetes or container hosting.
+Where Testcontainers feels different is that it is a targeted use of containers with a clear return. It improves local integration testing and CI confidence without forcing you to redesign the whole solution around Kubernetes or container hosting. For event-driven systems, messaging-heavy integrations, and anything where mocking has stopped telling you enough, that is a good trade.
 
-For me, Testcontainers are worth it when:
+I would not reach for it everywhere. If the application is a simple CRUD API, a very small internal service, or still in the earliest prototype stage, it may be more setup than value. But once the integration surface becomes important, and once you care about real behaviour more than theoretical unit coverage, it starts to make sense very quickly.
 
-- you are doing genuine integration testing
-- you are working with event-driven systems
-- you want repeatable CI validation
-- mocking is no longer telling you enough
-
-They are probably not worth it when:
-
-- the application is a simple CRUD API
-- the project is very small
-- you are still in an early prototype stage
-- the extra emulator setup adds more noise than value
+## Final Thought
 
 So my current view is fairly simple. Testcontainers are a useful addition to the toolbox, especially for Azure integration work. They let you test against something much closer to reality, without making cloud resources a hard dependency for every developer loop.
 
